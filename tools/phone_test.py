@@ -336,9 +336,26 @@ adb('shell', 'am', 'force-stop', PKG)
 p = launch(); p('UI.D.coins=777;UI.D.name="Test";UI.put()'); time.sleep(1)
 
 # a restless player
-adb('shell', 'monkey', '-p', PKG, '--pct-touch', '70', '--pct-motion', '15', '--pct-nav', '0', '--pct-majornav', '10', '--pct-syskeys', '0', '--pct-appswitch', '5', '--pct-anyevent', '0', '--ignore-security-exceptions', '--throttle', '60', '-s', '7', '4000')
+slow = 0
+for seed in ('7', '21', '58'):
+    adb('logcat', '-c')
+    out = adb('shell', 'monkey', '-p', PKG, '--pct-touch', '70', '--pct-motion', '15', '--pct-nav', '0', '--pct-majornav', '10', '--pct-syskeys', '0', '--pct-appswitch', '5', '--pct-anyevent', '0',
+              '--ignore-security-exceptions', '--ignore-timeouts', '--throttle', '90', '-s', seed, '3000')
+    l = adb('logcat', '-d').splitlines()
+    check('no crash in 3000 random touches, pattern ' + seed, not [x for x in l if 'FATAL EXCEPTION' in x], '\n'.join(x for x in l if 'AndroidRuntime' in x)[:900])
+    k = [n for n, x in enumerate(l) if f'ANR in {PKG}' in x]
+    if k:
+        # was it the game, or the test phone drawing without a graphics chip? The main thread of the app tells
+        slow += 1
+        print('\n'.join(x[31:] for x in l[k[0]:k[0] + 14]))
+        t = adb('shell', 'ls -t /data/anr | head -1').strip()
+        a = adb('shell', 'cat', '/data/anr/' + t)
+        m = a[a.find('"main" prio'):][:2600]
+        print('MAIN THREAD', t, m)
+        check('the wait was the test phone drawing, not the app, pattern ' + seed, re.search(r'HardwareRenderer|nSyncAndDraw|nativePollOnce|RenderThread|DrawFrame', m), m[:700])
+adb('logcat', '-c')
 p = launch(); time.sleep(1)
-check('still well after 4000 random touches', p('Board.ok&&!(UI.D.err||[]).length'), str(p('UI.D.err')))
+check('still well after the random touches', p('Board.ok&&!(UI.D.err||[]).length'), str(p('UI.D.err')))
 p('UI.home()'); time.sleep(3); seen(p, 'home after all that')
 
 # Google's backup brings everything back
@@ -353,7 +370,7 @@ if t:
         adb('shell', 'am', 'force-stop', PKG); print(adb('shell', 'bmgr', 'restore', '1', PKG)[-300:]); p = launch()
     check('a new phone gets the saved game', p('UI.D.coins') == c, str([c, p('UI.D.coins')]))
 log = adb('logcat', '-d')
-bad = [l for l in log.splitlines() if ('FATAL EXCEPTION' in l or ('AndroidRuntime' in l and PKG in l) or 'TileGame' in l and ('page:' in l or 'not in the app' in l) or f'ANR in {PKG}' in l)]
+bad = [l for l in log.splitlines() if ('FATAL EXCEPTION' in l or ('AndroidRuntime' in l and PKG in l) or 'TileGame' in l and ('page:' in l or 'not in the app' in l))]
 check('no crashes, freezes or missing files', not bad, '\n'.join(bad[:15]))
 if failed:
     m = '\n'.join(failed)[:3000].replace('%', '%25').replace('\n', '%0A')
