@@ -9,7 +9,7 @@ failed = []
 
 
 def adb(*a, raw=False):
-    r = subprocess.run(['adb', *a], capture_output=True)
+    r = subprocess.run(['adb', *a], capture_output=True, timeout=240)
     return r.stdout if raw else r.stdout.decode(errors='replace')
 
 
@@ -128,11 +128,17 @@ def trouble(kind, e, tb):
 
 sys.excepthook = trouble
 adb('install', '-r', '-g', APK)
+# the test phone draws everything without a graphics chip, so it gets fewer pixels. The layout stays the same
+adb('shell', 'wm', 'size', '720x1600')
+adb('shell', 'wm', 'density', '280')
 # Android's own one-time notice about full-screen apps would lie over the game
 adb('shell', 'settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
 adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')  # the test phone's own apps sometimes freeze
 time.sleep(25)
 adb('logcat', '-c')
+# a camera hole like the one on most phones
+adb('shell', 'cmd', 'overlay', 'enable', 'com.android.internal.display.cutout.emulation.hole')
+time.sleep(4)
 adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 time.sleep(2.2)
 shot('01-splash')
@@ -169,6 +175,9 @@ for _ in range(6):
         tap(p, *m)
         time.sleep(1.2)
 check('real taps take tiles', until(p, f'Game.g.on.filter(Boolean).length==={n - 6}'), str([n, p('Game.g.on.filter(Boolean).length')]))
+LAY = "(()=>{const q=s=>document.querySelector(s).getBoundingClientRect();return[Phone.top(),q('#hud').top,q('#bar').bottom,q('#tray').top,q('#tray').bottom,Math.min(...Game.g.tiles.map(t=>{const p=Game.place(t);return p.cy-p.s*Board.HH})),Math.max(...Game.g.tiles.map(t=>{const p=Game.place(t);return p.cy+p.s*Board.HH})),q('#help').top].map(Math.round)})()"
+l = p(LAY)
+check('the title, the tray and the board have their own room, below the camera', l[1] >= l[0] and l[2] <= l[3] and l[4] <= l[5] and l[6] <= l[7] + 6, str(l))
 shot('04-level')
 time.sleep(2)
 a = p('Sound.peek()')

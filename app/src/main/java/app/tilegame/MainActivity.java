@@ -45,8 +45,8 @@ public class MainActivity extends Activity {
     private static final long AWAKE = 5 * 60 * 1000;
     private FrameLayout root;
     private WebView web;
-    private boolean ready;
-    private float top;
+    private boolean ready, measured;
+    private volatile float top;
     private String told = "";
     private ValueCallback<Uri[]> photo;
     private final Handler clock = new Handler(Looper.getMainLooper());
@@ -64,10 +64,19 @@ public class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             DisplayCutout c = Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null;
             top = c == null ? 0 : c.getSafeInsetTop() / getResources().getDisplayMetrics().density;
-            tellPage();
+            if (measured) tellPage();
+            else open();
             return insets;
         });
         start();
+        clock.postDelayed(this::open, 600); // in case the phone never says
+    }
+
+    /** The page opens once it is known how much room the camera needs, so nothing moves afterwards. */
+    private void open() {
+        if (measured) return;
+        measured = true;
+        web.loadUrl(HOME);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -136,7 +145,7 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
-        web.loadUrl(HOME);
+        if (measured) web.loadUrl(HOME);
         fullScreen();
     }
 
@@ -159,8 +168,8 @@ public class MainActivity extends Activity {
         String now = top + " " + getResources().getConfiguration().fontScale;
         if (now.equals(told)) return;
         told = now;
-        web.evaluateJavascript("document.documentElement.style.setProperty('--top','" + top + "px');UI.text("
-                + getResources().getConfiguration().fontScale + ");dispatchEvent(new Event('resize'))", null);
+        web.evaluateJavascript("UI.text(" + getResources().getConfiguration().fontScale + ");if(Phone.top()+'px'!==document.documentElement.style.getPropertyValue('--top')){"
+                + "document.documentElement.style.setProperty('--top',Phone.top()+'px');dispatchEvent(new Event('resize'))}", null);
     }
 
     private void gotPhoto(Uri u) {
@@ -254,6 +263,12 @@ public class MainActivity extends Activity {
     /** What the game can ask the phone to do. */
     private class Bridge {
         private final SharedPreferences saved = getSharedPreferences("progress", Context.MODE_PRIVATE);
+
+        /** How far the camera reaches down into the screen. */
+        @JavascriptInterface
+        public float top() {
+            return top;
+        }
 
         @JavascriptInterface
         public String get(String key) {
