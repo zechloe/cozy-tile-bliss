@@ -1,0 +1,277 @@
+"""Plays the game on a test phone with real taps, swipes and buttons, and leaves and reopens it in every way a phone can."""
+import base64, io, json, re, subprocess, sys, time, urllib.request
+import websocket
+from PIL import Image
+
+PKG = 'app.tilegame'
+APK = 'app/build/outputs/apk/debug/app-debug.apk'
+failed = []
+
+
+def adb(*a, raw=False):
+    r = subprocess.run(['adb', *a], capture_output=True)
+    return r.stdout if raw else r.stdout.decode(errors='replace')
+
+
+def check(name, ok, extra=''):
+    print(('ok   ' if ok else 'FAIL ') + name, '' if ok else extra, flush=True)
+    if not ok:
+        failed.append(f'{name} {extra}')
+
+
+class Page:
+    def __init__(self):
+        for _ in range(60):
+            m = re.findall(r'webview_devtools_remote_\d+', adb('shell', 'cat', '/proc/net/unix'))
+            pid = adb('shell', 'pidof', PKG).strip()
+            m = [x for x in m if x.endswith('_' + pid)] if pid else []
+            if m:
+                adb('forward', 'tcp:9222', 'localabstract:' + m[0])
+                try:
+                    pages = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json', timeout=10))
+                    self.ws = websocket.create_connection(pages[0]['webSocketDebuggerUrl'], timeout=60, suppress_origin=True)
+                    self.n = 0
+                    for _ in range(40):
+                        if self('typeof UI === "object" && !document.querySelector("#splash")'):
+                            return
+                        time.sleep(1)
+                except Exception as e:
+                    print('waiting:', str(e)[:200])
+            time.sleep(2)
+        sys.exit('The game never appeared')
+
+    def __call__(self, js):
+        self.n += 1
+        self.ws.send(json.dumps({'id': self.n, 'method': 'Runtime.evaluate', 'params': {'expression': js, 'returnByValue': True, 'awaitPromise': True}}))
+        while True:
+            r = json.loads(self.ws.recv())
+            if r.get('id') == self.n:
+                if 'exceptionDetails' in r['result']:
+                    raise RuntimeError(r['result']['exceptionDetails'].get('exception', {}).get('description'))
+                return r['result']['result'].get('value')
+
+
+def launch():
+    adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
+    time.sleep(3)
+    return Page()
+
+
+def key(k):
+    adb('shell', 'input', 'keyevent', k)
+
+
+def front():
+    return ' '.join(l for l in adb('shell', 'dumpsys', 'activity', 'activities').splitlines() if 'ResumedActivity' in l)
+
+
+def shot(name):
+    im = Image.open(io.BytesIO(adb('exec-out', 'screencap', '-p', raw=True))).convert('RGB')
+    im.thumbnail((300, 700))
+    b = io.BytesIO()
+    im.save(b, 'JPEG', quality=50)
+    print('SHOT', name, base64.b64encode(b.getvalue()).decode(), flush=True)
+
+
+def tap(p, x, y):
+    d = p('devicePixelRatio')
+    adb('shell', 'input', 'tap', str(int(x * d)), str(int(y * d)))
+
+
+def press(p, sel):
+    r = p(f'(()=>{{const e=[...document.querySelectorAll({json.dumps(sel)})].pop();if(!e)return 0;const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]}})()')
+    if not r:
+        check('button ' + sel, False)
+        return
+    tap(p, *r)
+    time.sleep(1.2)
+
+
+def swipe(p, x0, x1, y):
+    d = p('devicePixelRatio')
+    adb('shell', 'input', 'swipe', str(int(x0 * d)), str(int(y * d)), str(int(x1 * d)), str(int(y * d)), '220')
+    time.sleep(1)
+
+
+H = "(document.querySelector('#cards h2')||{textContent:''}).textContent"
+MOVE = """(()=>{const g=Game.g;if(!g||g.done||g.over)return 0;const T=g.tiles,p=Rules.way(T,g.on,T.map(t=>t.d),g.mode,g.tray.map(i=>T[i].d),300,1,g.sp);if(!p||!p.length)return 0;const x=Game.place(T[p[0]]);return[x.cx,x.cy]})()"""
+SEEN = "UI.D.seen={pairs:1,threes:1,threesC:1,down:1,goal:1,tea:1,myst:1,kit:1,box:1,rest:1,grav:1,lane:1,duo:1}"
+
+adb('install', '-r', '-g', APK)
+adb('logcat', '-c')
+adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
+time.sleep(2.2)
+shot('01-splash')
+p = launch()
+time.sleep(4)
+print('browser', p('navigator.userAgent'))
+shot('02-home')
+check('drawing works', p('Board.ok'))
+check('new game', p('UI.D.coins===0&&UI.D.pairs.cur===1'))
+check('full screen', abs(p('innerHeight*devicePixelRatio') - int(re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1][1])) < 4, str(p('[innerHeight,devicePixelRatio]')))
+check('no internet permission', 'android.permission.INTERNET' not in adb('shell', 'dumpsys', 'package', PKG))
+
+# from the home page into the first level, with real taps
+press(p, '#nav [data-go=pairs]')
+check('Pairs Mode opens', p(H) == 'Pairs Mode', p(H))
+press(p, '#cards .btn[data-i=pairs]')
+time.sleep(3)
+check('the first explanation shows', p(H) == 'Pairs', p(H))
+shot('03-first-time')
+press(p, '#cards .btn')
+n = p('Game.g.on.filter(Boolean).length')
+for _ in range(6):
+    m = p(MOVE)
+    if m:
+        tap(p, *m)
+        time.sleep(.5)
+time.sleep(1)
+check('real taps take tiles', p('Game.g.on.filter(Boolean).length') == n - 6, str([n, p('Game.g.on.filter(Boolean).length')]))
+shot('04-level')
+time.sleep(2)
+a = p('Sound.peek()')
+check('the song plays', a['ctx'] == 'running' and a['playing'], str(a))
+
+# leaving with the home button: the song stops, and the same board is there afterwards
+b = p('JSON.stringify([Game.g.on,Game.g.tray])')
+key('HOME')
+time.sleep(2)
+check('the song stops after leaving', p('Sound.peek().ctx') == 'suspended', str(p('Sound.peek()')))
+time.sleep(4)
+adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
+time.sleep(2)
+check('same board after coming back', p('JSON.stringify([Game.g.on,Game.g.tray])') == b)
+check('the song goes on', p('Sound.peek().ctx') == 'running', str(p('Sound.peek()')))
+check('still drawing', p('Board.ok'))
+
+# screen off and on
+key('SLEEP'); time.sleep(3); key('WAKEUP'); time.sleep(1); adb('shell', 'wm', 'dismiss-keyguard'); time.sleep(3)
+check('screen off and on', p('JSON.stringify([Game.g.on,Game.g.tray])') == b and p('Sound.peek().ctx') == 'running')
+
+# the phone's back button
+key('BACK'); time.sleep(1.2)
+check('back pauses', p(H) == 'Paused', p(H))
+shot('05-paused')
+key('BACK'); time.sleep(1.2)
+check('back again goes on playing', not p("document.querySelector('#cards').children.length"))
+
+# closed by the phone in the middle of a level
+key('HOME'); time.sleep(2)
+adb('shell', 'am', 'force-stop', PKG)
+p = launch(); time.sleep(2)
+check('closed and opened: same level, same board', p('Game.g&&JSON.stringify([Game.g.on,Game.g.tray])') == b, str(p('[document.querySelector("#play").hidden,Game.g&&Game.g.L]')))
+# closed without any warning, straight from the level
+m = p(MOVE); tap(p, *m); time.sleep(1.5); b = p('JSON.stringify([Game.g.on,Game.g.tray])'); time.sleep(1)
+adb('shell', 'am', 'force-stop', PKG)
+p = launch(); time.sleep(2)
+check('stopped suddenly: nothing lost', p('Game.g&&JSON.stringify([Game.g.on,Game.g.tray])') == b)
+# the phone takes the game's memory away
+old = adb('shell', 'pidof', PKG)
+adb('root'); time.sleep(3); adb('wait-for-device')
+r = [l.split()[1] for l in adb('shell', 'ps', '-A').splitlines() if 'sandboxed_process' in l and 'webview' in l]
+for x in r:
+    adb('shell', 'kill', '-9', x)
+time.sleep(9)
+check('out of memory: the app survives', adb('shell', 'pidof', PKG) == old, f'{old} {r}')
+p = Page(); time.sleep(2)
+check('and opens the same board', p('Game.g&&JSON.stringify([Game.g.on,Game.g.tray])') == b, str(r))
+
+# every page, with real taps
+p('UI.home()'); time.sleep(1)
+for go, name in (('levels', 'Levels'), ('tiles', 'Tile Collection'), ('shop', 'Shop'), ('settings', 'Settings')):
+    press(p, f'#nav [data-go={go}]')
+    check(name + ' opens', p(H).startswith(name) or name in p(H), p(H))
+    shot('06-' + go)
+    if go in ('levels', 'tiles'):
+        t = "document.querySelector('#cards [data-r]').textContent"
+        x = p(t); swipe(p, 300, 90, 330); y = p(t); swipe(p, 90, 300, 330)
+        check(name + ' swipes', x != y and p(t) == x, str([x, y, p(t)]))
+        tap(p, p('innerWidth') - 40, 330); time.sleep(1)
+        check(name + ' does not turn on a tap', go == 'levels' or p(t) == x)
+        if go == 'levels':
+            p('UI.home()'); continue
+    key('BACK') if go != 'tiles' else p('UI.home()')
+    time.sleep(1)
+press(p, '#nav [data-go=settings]') if not p(H) else None
+press(p, '#cards [data-s=hap]')
+check('vibration switches on', p('UI.D.set.hap') == 1)
+press(p, '#cards [data-i=hw]')
+x = p("document.querySelector('#cards .card').offsetHeight"); t = p(H); swipe(p, 300, 90, 330)
+check('How to Play swipes and keeps its height', p(H) != t and p("document.querySelector('#cards .card').offsetHeight") == x, str([t, p(H)]))
+shot('07-how-to-play')
+p('UI.home()'); time.sleep(1)
+
+# the phone's font size
+adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3'); time.sleep(3)
+check('the font size of the phone arrives', p("document.documentElement.style.getPropertyValue('--fs')") == '1.3', p("document.documentElement.style.getPropertyValue('--fs')"))
+p('UI.settings()'); time.sleep(1); shot('08-large-font'); p('UI.home()')
+adb('shell', 'settings', 'put', 'system', 'font_scale', '1.0'); time.sleep(2)
+# dark mode switching and turning the phone change nothing
+adb('shell', 'cmd', 'uimode', 'night', 'yes'); time.sleep(1); adb('shell', 'cmd', 'uimode', 'night', 'no'); time.sleep(1)
+adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0'); adb('shell', 'settings', 'put', 'system', 'user_rotation', '1'); time.sleep(2)
+check('stays upright', p('innerHeight>innerWidth'))
+adb('shell', 'settings', 'put', 'system', 'user_rotation', '0'); time.sleep(1)
+
+# profile: the keyboard leaves the name free, and the photo picker opens
+press(p, '#me')
+press(p, '#pN')
+time.sleep(2)
+shot('09-keyboard')
+adb('shell', 'input', 'text', 'Test'); time.sleep(1)
+check('typing a name', p("document.querySelector('#pN').value") == 'Test')
+key('BACK'); time.sleep(1)
+check('back only closes the keyboard', p(H) == 'Your Profile', p(H))
+press(p, '#cards [data-i=up]')
+time.sleep(5)
+f = front()
+check('the photo picker opens', 'MainActivity' not in f and f, f)
+shot('10-photo-picker')
+for _ in range(4):
+    if PKG + '/.MainActivity' in front(): break
+    key('BACK'); time.sleep(1.5)
+check('and comes back', PKG + '/.MainActivity' in front() and p(H) == 'Your Profile', front() + p(H))
+press(p, '#cards [data-i=ok]')
+
+# one level of every kind, won from start to end
+p(SEEN)
+for m, l in (('threes', 2), ('pairs', 40), ('pairs', 70), ('pairs', 100), ('pairs', 150), ('pairs', 200), ('pairs', 250), ('pairs', 300), ('pairs', 360), ('threes', 180), ('pairsC', 5)):
+    p(f"UI.play('{m}',{l},{{fresh:1}})"); time.sleep(5 if l >= 40 else 3)
+    if l in (100, 150, 300): shot(f'11-{m}-{l}')
+    won = False
+    for _ in range(700):
+        won = p('!!document.querySelector("#win")')
+        if won: break
+        q = p("(()=>{const h=document.querySelector('#hard');if(h)h.click();const q=" + MOVE + ";if(q)Game.tap(q[0],q[1]);else if(Game.g&&Game.g.over){Game.undo()}return q})()")
+        time.sleep(.12 if q else .3)
+    time.sleep(3)
+    check(f'{m} {l} is won', won, str(p('[Game.g&&Game.g.over,Game.g&&Game.g.on.filter(Boolean).length]')))
+shot('12-cleared')
+c = p('UI.D.coins')
+key('HOME'); time.sleep(1); adb('shell', 'am', 'force-stop', PKG); p = launch(); time.sleep(2)
+check('coins and name kept', p('UI.D.coins') == c and p('UI.D.name') == 'Test', str([c, p('UI.D.coins'), p('UI.D.name')]))
+check('no fault was noted', not p('(UI.D.err||[]).length'), str(p('UI.D.err')))
+
+# a restless player
+adb('shell', 'monkey', '-p', PKG, '--pct-touch', '70', '--pct-motion', '15', '--pct-nav', '0', '--pct-majornav', '10', '--pct-syskeys', '0', '--pct-appswitch', '5', '--pct-anyevent', '0', '--ignore-security-exceptions', '--throttle', '60', '-s', '7', '4000')
+p = launch(); time.sleep(1)
+check('still well after 4000 random touches', p('Board.ok&&!(UI.D.err||[]).length'), str(p('UI.D.err')))
+
+# Google's backup brings everything back
+key('HOME'); time.sleep(2); c = p('UI.D.coins')
+adb('shell', 'bmgr', 'enable', 'true')
+t = re.search(r'\S*LocalTransport\S*', adb('shell', 'bmgr', 'list', 'transports'))
+if t:
+    adb('shell', 'bmgr', 'transport', t[0]); r = adb('shell', 'bmgr', 'backupnow', PKG); print(r[-300:])
+    adb('uninstall', PKG); adb('install', '-r', '-g', APK); time.sleep(3)
+    p = launch()
+    if p('UI.D.coins') != c:
+        adb('shell', 'am', 'force-stop', PKG); print(adb('shell', 'bmgr', 'restore', '1', PKG)[-300:]); p = launch()
+    check('a new phone gets the saved game', p('UI.D.coins') == c, str([c, p('UI.D.coins')]))
+log = adb('logcat', '-d')
+bad = [l for l in log.splitlines() if ('FATAL EXCEPTION' in l or ('AndroidRuntime' in l and PKG in l) or 'TileGame' in l and ('page:' in l or 'not in the app' in l) or f'ANR in {PKG}' in l)]
+check('no crashes, freezes or missing files', not bad, '\n'.join(bad[:15]))
+if failed:
+    m = '\n'.join(failed)[:3000].replace('%', '%25').replace('\n', '%0A')
+    print('::error title=Phone test failed::' + m)
+    sys.exit(1)
+print('::notice title=Phone test::Everything passed')
