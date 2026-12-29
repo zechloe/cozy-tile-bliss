@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cozy Tile Bliss</string>
+    <color name="peach">#FF9A7C</color>
+    <style name="Game" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/peach</item>
+        <item name="android:statusBarColor">@color/peach</item>
+        <item name="android:navigationBarColor">@color/peach</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>
