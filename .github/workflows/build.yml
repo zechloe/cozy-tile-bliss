@@ -72,4 +72,4 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: false
-          script: python3 -u tools/diag.py
+          script: python3 -u tools/phone_test.py

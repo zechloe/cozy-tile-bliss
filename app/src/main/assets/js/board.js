@@ -75,25 +75,32 @@ function setup(){gl=cv.getContext('webgl2',{alpha:true,antialias:true,premultipl
  {const[v,i]=shard();buf.cv=gl.createVertexArray();gl.bindVertexArray(buf.cv);vb(v);at(0,3,3,0,0);idx(i);buf.cn=i.length;buf.ci=vb(aC.byteLength,gl.DYNAMIC_DRAW);at(1,4,16,0,1);at(2,4,16,4,1);at(3,4,16,8,1);at(4,4,16,12,1);cDirty=true}
  {buf.rv=gl.createVertexArray();gl.bindVertexArray(buf.rv);buf.ri=vb(aR.byteLength,gl.DYNAMIC_DRAW);at(0,2,6,0,0);at(1,4,6,2,0)}
  gl.bindVertexArray(null);if(img)upload();return true}
-function upload(){if(tex)gl.deleteTexture(tex);tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);ready=true;onReady&&onReady()}
+function upload(){if(tex)gl.deleteTexture(tex);tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);ready=true;doubt();onReady&&onReady()}
 // The pictures live in eleven sheets. Each board gets one small texture with only the pictures it needs
 const SH=[],US=[],sheet=k=>{const i=US.indexOf(k);if(i>=0)US.splice(i,1);US.push(k);while(US.length>7)SH[US.shift()]=null;return SH[k]||(SH[k]=new Promise((ok,no)=>{const i=new Image();i.onload=()=>i.decode().catch(()=>{}).then(()=>ok(i));i.onerror=()=>{SH[k]=null;no(Error('sheet '+k))};i.src=`img/tiles-${k}.webp`}))};
+// Some phones hand over a drawing surface at the start on which nothing ever shows, without any error. So after the start, a new size, new pictures or a break,
+// one pixel in the middle of a tile is looked at. If it is empty, the surface is made anew, at most eight times in a row
+let sure=false,tried=0,healed=0;const doubt=()=>{sure=false;tried=0};
+function look(tiles){const t=tiles.find(t=>(t.a===undefined||t.a>.98)&&t.s>8&&Math.abs(Math.sin(t.f||0))<.1&&t.cx>4&&t.cy>4&&t.cx<vw-4&&t.cy<vh-4);if(!t)return true;const b=new Uint8Array(4);gl.readPixels(Math.round(t.cx*dpr),cv.height-1-Math.round(t.cy*dpr),1,1,gl.RGBA,gl.UNSIGNED_BYTE,b);if(b[3]>200||gl.isContextLost()){sure=true;return true}
+ if(++tried>8){sure=true;return true}healed++;const w=cv.width;cv.width=w-1;cv.width=w;return false}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)doubt()});
 let sheenAt=-9,skin='plum',skinOn=false;
 // more holds the special faces of a level, [name, how to paint it]; skin is the look of the back, painted by skins.js
 async function use(list,more=[]){const X=skin?[['skin:'+skin,()=>Skins.face(skin)],...more]:more,L=['back',...new Set(list)].map(d=>ART.indexOf(d)).filter(i=>i>=0);if(ready&&L.every(i=>slot.has(i))&&X.every(([k])=>slot.has(k))&&skinOn===(skin||false))return;const key=want=L.join()+'|'+X.map(x=>x[0]).join();ready=false;
  for(let tries=0;tries<4;tries++)try{const S={};for(const k of new Set(L.map(i=>i/100|0)))S[k]=await sheet(k);if(want!==key)return;
   const c=document.createElement('canvas'),g=c.getContext('2d');c.width=COLS*CW;c.height=COLS*CH;g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);const m=new Map();L.forEach((i,n)=>{const j=i%100;m.set(i,n);const k=big(ART[i]),q=CW/k;g.drawImage(S[i/100|0],j%10*256+(256-q)/2,(j/10|0)*256,q,256,n%COLS*CW,(n/COLS|0)*CH+(CH-256*k)/2,CW,256*k)});let n=L.length;for(const[k,f]of X){const c2=await f();if(want!==key)return;const q=k.startsWith('skin:')?0:n++;m.set(k,q);g.drawImage(c2,256*.035,320*.0405,256*.93,320*.919,q%COLS*CW,(q/COLS|0)*CH,CW,CH)}skinOn=skin||false;slot=m;img=c;if(gl&&!lost)upload();return}catch(e){await new Promise(r=>setTimeout(r,400))}}
 const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
-return{T,SX,SY,HH,hex,sheen(v){sheenAt=v},back(id){skin=id||'plum'},get ok(){return ready&&!lost},
+return{T,SX,SY,HH,hex,sheen(v){sheenAt=v},back(id){skin=id||'plum'},get ok(){return ready&&!lost},get healed(){return healed},
  use,
  // gets the pictures of the next level ready while the player looks at something else
  prep(list){for(const k of new Set(list.map(d=>ART.indexOf(d)).filter(i=>i>=0).map(i=>i/100|0)))sheet(k).catch(()=>{})},
  init(c,done){cv=c;onReady=done;c.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;ready=false});c.addEventListener('webglcontextrestored',()=>{lost=false;tex=null;setup()});return setup()},
- resize(w,h){vw=w;vh=h;dpr=Math.min(3,window.devicePixelRatio||1);const W=Math.round(w*dpr),H=Math.round(h*dpr);if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}},
+ resize(w,h){vw=w;vh=h;dpr=Math.min(3,window.devicePixelRatio||1);const W=Math.round(w*dpr),H=Math.round(h*dpr);if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;doubt()}},
  // one broken piece: where, how fast, how big, colour, when, how long
  chip(x,y,vx,vy,size,col,t0,life,ord=20){const o=(cN%MC)*16;cN++;aC.set([x,y,vx,vy,Math.random(),size,ord+Math.random()*2,t0,0,0,0,life,col[0],col[1],col[2],(Math.random()-.5)*22],o);cDirty=true},
  clearChips(){aC.fill(0);cDirty=true},
- draw(tiles,sprites,ribbons,time,back,chipsOn,grav){if(!ready||lost)return;gl.viewport(0,0,cv.width,cv.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ draw(...a){paint(...a);if(!sure&&ready&&!lost)for(let i=0;i<3&&!look(a[0]);i++)paint(...a)},paint};
+function paint(tiles,sprites,ribbons,time,back,chipsOn,grav){if(!ready||lost)return;gl.viewport(0,0,cv.width,cv.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   let n=0,s=0;for(const t of tiles){if(n>=MT)break;aT.set([t.cx,t.cy,t.s,t.o,t.r||0,t.f||0,(slot.get(t.c)||0)+(t.bk?64*(slot.get(t.bk)||0):0),t.dim||0,t.hi||0,t.a===undefined?1:t.a,t.q||0,t.tint||0],n*12);n++}
   gl.depthMask(true);gl.useProgram(P.t.p);gl.uniform2f(P.t.V,vw,vh);gl.uniform3f(P.t.K,...back);gl.uniform2f(P.t.G,COLS,COLS);gl.uniform1f(P.t.Z,sheenAt);gl.uniform1f(P.t.BK,skinOn?1:0);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.uniform1i(P.t.A,0);
   gl.bindVertexArray(buf.tv);gl.bindBuffer(gl.ARRAY_BUFFER,buf.ti);gl.bufferSubData(gl.ARRAY_BUFFER,0,aT.subarray(0,n*12));if(n)gl.drawElementsInstanced(gl.TRIANGLES,buf.tn,gl.UNSIGNED_SHORT,0,n);
@@ -105,5 +112,5 @@ return{T,SX,SY,HH,hex,sheen(v){sheenAt=v},back(id){skin=id||'plum'},get ok(){ret
   gl.useProgram(P.s.p);gl.uniform2f(P.s.V,vw,vh);gl.bindVertexArray(buf.sv);gl.bindBuffer(gl.ARRAY_BUFFER,buf.si);gl.bufferSubData(gl.ARRAY_BUFFER,0,aS.subarray(0,s*12));if(ns)gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,ns);
   if(ribbons.length){gl.useProgram(P.r.p);gl.uniform2f(P.r.V,vw,vh);gl.bindVertexArray(buf.rv);for(const r of ribbons){const c=Math.min(r.length/6,MR);aR.set(r.subarray?r:new Float32Array(r));gl.bindBuffer(gl.ARRAY_BUFFER,buf.ri);gl.bufferSubData(gl.ARRAY_BUFFER,0,aR.subarray(0,c*6));gl.drawArrays(gl.TRIANGLE_STRIP,0,c)}}
   if(s>ns){gl.useProgram(P.s.p);gl.bindVertexArray(buf.sv);gl.bindBuffer(gl.ARRAY_BUFFER,buf.si);at(1,4,12,ns*12,1);at(2,4,12,ns*12+4,1);at(3,4,12,ns*12+8,1);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,s-ns);at(1,4,12,0,1);at(2,4,12,4,1);at(3,4,12,8,1)}
-  gl.bindVertexArray(null);gl.depthMask(true)}}
+  gl.bindVertexArray(null);gl.depthMask(true)}
 })();

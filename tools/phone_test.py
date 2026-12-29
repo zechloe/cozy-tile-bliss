@@ -113,6 +113,20 @@ def title(name):
     return until(PAGE, H + '.includes(' + json.dumps(name) + ')') if name else until(PAGE, "!document.querySelector('#cards').children.length")
 
 
+def seen(p, name):
+    """The tiles are really on the screen: white tile faces in the picture itself, not only in the game's own count."""
+    w = 0
+    for _ in range(8):
+        im = Image.open(io.BytesIO(adb('exec-out', 'screencap', '-p', raw=True))).convert('RGB').resize((180, 400))
+        b = im.tobytes()
+        w = round(100 * sum(min(b[i:i + 3]) > 228 for i in range(0, len(b), 3)) / (len(b) / 3), 1)
+        if w > 3:
+            break
+        time.sleep(1)
+    check('tiles show: ' + name, w > 3, f'white {w}, surfaces made anew {p("Board.healed")}')
+    print('     white', w, 'surfaces made anew', p('Board.healed'))
+
+
 H = "(document.querySelector('#cards h2')||{textContent:''}).textContent"
 MOVE = """(()=>{const g=Game.g;if(!g||g.done||g.over)return 0;const T=g.tiles,p=Rules.way(T,g.on,T.map(t=>t.d),g.mode,g.tray.map(i=>T[i].d),80,1,g.sp);if(!p||!p.length)return 0;const x=Game.place(T[p[0]]);return[x.cx,x.cy]})()"""
 SEEN = "UI.D.seen={pairs:1,threes:1,threesC:1,down:1,goal:1,tea:1,myst:1,kit:1,box:1,rest:1,grav:1,lane:1,duo:1}"
@@ -154,6 +168,7 @@ except websocket.WebSocketException:  # the test phone itself was still settling
 print('browser', p('navigator.userAgent'))
 shot('02-home')
 check('drawing works', p('Board.ok'))
+seen(p, 'home, first start')
 check('new game', p('UI.D.coins===0&&UI.D.pairs.cur===1'))
 check('full screen', abs(p('innerHeight*devicePixelRatio') - int(re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1][1])) < 4, str(p('[innerHeight,devicePixelRatio]')))
 check('no internet permission', 'android.permission.INTERNET' not in adb('shell', 'dumpsys', 'package', PKG))
@@ -178,6 +193,7 @@ check('real taps take tiles', until(p, f'Game.g.on.filter(Boolean).length==={n -
 LAY = "(()=>{const q=s=>document.querySelector(s).getBoundingClientRect();return[Phone.top(),q('#hud').top,q('#bar').bottom,q('#tray').top,q('#tray').bottom,Math.min(...Game.g.tiles.map(t=>{const p=Game.place(t);return p.cy-p.s*Board.HH})),Math.max(...Game.g.tiles.map(t=>{const p=Game.place(t);return p.cy+p.s*Board.HH})),q('#help').top].map(Math.round)})()"
 l = p(LAY)
 check('the title, the tray and the board have their own room, below the camera', l[1] >= l[0] and l[2] <= l[3] and l[4] <= l[5] and l[6] <= l[7] + 6, str(l))
+seen(p, 'first level')
 shot('04-level')
 time.sleep(2)
 a = p('Sound.peek()')
@@ -194,6 +210,7 @@ time.sleep(2)
 check('same board after coming back', p('JSON.stringify([Game.g.on,Game.g.tray])') == b)
 check('the song goes on', p('Sound.peek().ctx') == 'running', str(p('Sound.peek()')))
 check('still drawing', p('Board.ok'))
+seen(p, 'after coming back')
 
 # screen off and on
 key('SLEEP'); time.sleep(3); key('WAKEUP'); time.sleep(1); adb('shell', 'wm', 'dismiss-keyguard'); time.sleep(3)
@@ -210,6 +227,7 @@ check('back again goes on playing', title(''))
 key('HOME'); time.sleep(2)
 adb('shell', 'am', 'force-stop', PKG)
 p = launch(); time.sleep(2)
+seen(p, 'closed and opened')
 check('closed and opened: same level, same board', p('Game.g&&JSON.stringify([Game.g.on,Game.g.tray])') == b, str(p('[document.querySelector("#play").hidden,Game.g&&Game.g.L]')))
 # closed without any warning, straight from the level
 m = p(MOVE); tap(p, *m); time.sleep(1.5); b = p('JSON.stringify([Game.g.on,Game.g.tray])'); time.sleep(1)
@@ -225,6 +243,7 @@ for x in r:
 time.sleep(9)
 check('out of memory: the app survives', adb('shell', 'pidof', PKG) == old, f'{old} {r}')
 p = Page(); time.sleep(2)
+seen(p, 'after running out of memory')
 check('and opens the same board', p('Game.g&&JSON.stringify([Game.g.on,Game.g.tray])') == b, str(r))
 
 # every page, with real taps
@@ -308,10 +327,19 @@ key('HOME'); time.sleep(1); adb('shell', 'am', 'force-stop', PKG); p = launch();
 check('coins and name kept', p('UI.D.coins') == c and p('UI.D.name') == 'Test', str([c, p('UI.D.coins'), p('UI.D.name')]))
 check('no fault was noted', not p('(UI.D.err||[]).length'), str(p('UI.D.err')))
 
+# opened for the very first time, again and again
+for k in range(5):
+    adb('shell', 'pm', 'clear', PKG)
+    p = launch(); time.sleep(4)
+    seen(p, f'first start {k + 2}')
+adb('shell', 'am', 'force-stop', PKG)
+p = launch(); p('UI.D.coins=777;UI.D.name="Test";UI.put()'); time.sleep(1)
+
 # a restless player
 adb('shell', 'monkey', '-p', PKG, '--pct-touch', '70', '--pct-motion', '15', '--pct-nav', '0', '--pct-majornav', '10', '--pct-syskeys', '0', '--pct-appswitch', '5', '--pct-anyevent', '0', '--ignore-security-exceptions', '--throttle', '60', '-s', '7', '4000')
 p = launch(); time.sleep(1)
 check('still well after 4000 random touches', p('Board.ok&&!(UI.D.err||[]).length'), str(p('UI.D.err')))
+p('UI.home()'); time.sleep(3); seen(p, 'home after all that')
 
 # Google's backup brings everything back
 key('HOME'); time.sleep(2); c = p('UI.D.coins')
