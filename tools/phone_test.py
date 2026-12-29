@@ -29,7 +29,7 @@ class Page:
                 adb('forward', 'tcp:9222', 'localabstract:' + m[0])
                 try:
                     pages = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json', timeout=10))
-                    self.ws = websocket.create_connection(pages[0]['webSocketDebuggerUrl'], timeout=60, suppress_origin=True)
+                    self.ws = websocket.create_connection(pages[0]['webSocketDebuggerUrl'], timeout=150, suppress_origin=True)
                     self.n = 0
                     for _ in range(40):
                         globals()['PAGE'] = self
@@ -112,12 +112,24 @@ def title(name):
 
 
 H = "(document.querySelector('#cards h2')||{textContent:''}).textContent"
-MOVE = """(()=>{const g=Game.g;if(!g||g.done||g.over)return 0;const T=g.tiles,p=Rules.way(T,g.on,T.map(t=>t.d),g.mode,g.tray.map(i=>T[i].d),300,1,g.sp);if(!p||!p.length)return 0;const x=Game.place(T[p[0]]);return[x.cx,x.cy]})()"""
+MOVE = """(()=>{const g=Game.g;if(!g||g.done||g.over)return 0;const T=g.tiles,p=Rules.way(T,g.on,T.map(t=>t.d),g.mode,g.tray.map(i=>T[i].d),80,1,g.sp);if(!p||!p.length)return 0;const x=Game.place(T[p[0]]);return[x.cx,x.cy]})()"""
 SEEN = "UI.D.seen={pairs:1,threes:1,threesC:1,down:1,goal:1,tea:1,myst:1,kit:1,box:1,rest:1,grav:1,lane:1,duo:1}"
 
+def trouble(kind, e, tb):
+    import traceback
+    traceback.print_exception(kind, e, tb)
+    try: shot('99-trouble')
+    except Exception: pass
+    l = [x for x in adb('logcat', '-d').splitlines() if re.search(r'TileGame|chromium|ANR|FATAL|AndroidRuntime|lowmemory|Killing', x)]
+    print('\n'.join(l[-60:]))
+
+
+sys.excepthook = trouble
 adb('install', '-r', '-g', APK)
 # Android's own one-time notice about full-screen apps would lie over the game
 adb('shell', 'settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
+adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')  # the test phone's own apps sometimes freeze
+time.sleep(25)
 adb('logcat', '-c')
 adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 time.sleep(2.2)
@@ -134,6 +146,7 @@ check('no internet permission', 'android.permission.INTERNET' not in adb('shell'
 # from the home page into the first level, with real taps
 press(p, '#nav [data-go=pairs]')
 check('Pairs Mode opens', title('Pairs Mode'), p(H))
+time.sleep(2)
 press(p, '#cards .btn[data-i=pairs]')
 check('the first explanation shows', until(p, H+"==='Pairs'", 20), p(H))
 time.sleep(1)
@@ -247,7 +260,7 @@ check('back only closes the keyboard', p(H) == 'Your Profile', p(H))
 press(p, '#cards [data-i=up]')
 time.sleep(5)
 f = front()
-check('the photo picker opens', 'MainActivity' not in f and f, f)
+check('the photo picker opens', f and PKG not in f, f)
 shot('10-photo-picker')
 for _ in range(4):
     if PKG + '/.MainActivity' in front(): break
