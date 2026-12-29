@@ -89,16 +89,18 @@ def tap(p, x, y):
 
 
 def press(p, sel):
-    r = p(f'(()=>{{const e=[...document.querySelectorAll({json.dumps(sel)})].pop();if(!e)return 0;const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]}})()')
-    for _ in range(20):
-        if r: break
-        time.sleep(.4)
-        r = p(f'(()=>{{const e=[...document.querySelectorAll({json.dumps(sel)})].pop();if(!e)return 0;const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]}})()')
-    if not r:
-        check('button ' + sel, False)
-        return
-    tap(p, *r)
-    time.sleep(1.5)
+    """Presses a button once it is there and has stopped moving."""
+    js = f'(()=>{{const e=[...document.querySelectorAll({json.dumps(sel)})].pop();if(!e)return 0;const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,q=document.elementFromPoint(x,y);return q&&(e.contains(q)||q.contains(e))?[x,y]:0}})()'
+    last = None
+    for _ in range(50):
+        r = p(js)
+        if r and r == last:
+            tap(p, *r)
+            time.sleep(1.5)
+            return
+        last = r
+        time.sleep(.35)
+    check('button ' + sel, False)
 
 
 def swipe(p, x0, x1, y):
@@ -134,8 +136,15 @@ adb('logcat', '-c')
 adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 time.sleep(2.2)
 shot('01-splash')
-p = launch()
-time.sleep(4)
+try:
+    p = launch()
+    time.sleep(4)
+    p('1')
+except websocket.WebSocketException:  # the test phone itself was still settling
+    print('starting again')
+    time.sleep(30)
+    p = launch()
+    time.sleep(4)
 print('browser', p('navigator.userAgent'))
 shot('02-home')
 check('drawing works', p('Board.ok'))

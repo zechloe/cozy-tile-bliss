@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
                     : n.endsWith(".webp") ? "image/webp" : n.endsWith(".mp3") ? "audio/mpeg" : n.endsWith(".woff2") ? "font/woff2" : "application/octet-stream";
             return new WebResourceResponse(type, type.startsWith("text") ? "utf-8" : null, getAssets().open(n));
         } catch (IOException e) {
-            Log.w(TAG, "not in the app: " + path);
+            if (!path.equals("/favicon.ico")) Log.w(TAG, "not in the app: " + path);
         }
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
     }
