@@ -32,6 +32,7 @@ class Page:
                     self.ws = websocket.create_connection(pages[0]['webSocketDebuggerUrl'], timeout=60, suppress_origin=True)
                     self.n = 0
                     for _ in range(40):
+                        globals()['PAGE'] = self
                         if self('typeof UI === "object" && !document.querySelector("#splash")'):
                             return
                         time.sleep(1)
@@ -49,6 +50,15 @@ class Page:
                 if 'exceptionDetails' in r['result']:
                     raise RuntimeError(r['result']['exceptionDetails'].get('exception', {}).get('description'))
                 return r['result']['result'].get('value')
+
+
+def until(p, js, seconds=12):
+    """Test phones are slow: gives something time to become true."""
+    for _ in range(seconds * 4):
+        if p(js):
+            return True
+        time.sleep(.25)
+    return False
 
 
 def launch():
@@ -80,11 +90,15 @@ def tap(p, x, y):
 
 def press(p, sel):
     r = p(f'(()=>{{const e=[...document.querySelectorAll({json.dumps(sel)})].pop();if(!e)return 0;const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]}})()')
+    for _ in range(20):
+        if r: break
+        time.sleep(.4)
+        r = p(f'(()=>{{const e=[...document.querySelectorAll({json.dumps(sel)})].pop();if(!e)return 0;const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]}})()')
     if not r:
         check('button ' + sel, False)
         return
     tap(p, *r)
-    time.sleep(1.2)
+    time.sleep(1.5)
 
 
 def swipe(p, x0, x1, y):
@@ -93,11 +107,17 @@ def swipe(p, x0, x1, y):
     time.sleep(1)
 
 
+def title(name):
+    return until(PAGE, H + '.includes(' + json.dumps(name) + ')') if name else until(PAGE, "!document.querySelector('#cards').children.length")
+
+
 H = "(document.querySelector('#cards h2')||{textContent:''}).textContent"
 MOVE = """(()=>{const g=Game.g;if(!g||g.done||g.over)return 0;const T=g.tiles,p=Rules.way(T,g.on,T.map(t=>t.d),g.mode,g.tray.map(i=>T[i].d),300,1,g.sp);if(!p||!p.length)return 0;const x=Game.place(T[p[0]]);return[x.cx,x.cy]})()"""
 SEEN = "UI.D.seen={pairs:1,threes:1,threesC:1,down:1,goal:1,tea:1,myst:1,kit:1,box:1,rest:1,grav:1,lane:1,duo:1}"
 
 adb('install', '-r', '-g', APK)
+# Android's own one-time notice about full-screen apps would lie over the game
+adb('shell', 'settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
 adb('logcat', '-c')
 adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 time.sleep(2.2)
@@ -113,20 +133,20 @@ check('no internet permission', 'android.permission.INTERNET' not in adb('shell'
 
 # from the home page into the first level, with real taps
 press(p, '#nav [data-go=pairs]')
-check('Pairs Mode opens', p(H) == 'Pairs Mode', p(H))
+check('Pairs Mode opens', title('Pairs Mode'), p(H))
 press(p, '#cards .btn[data-i=pairs]')
-time.sleep(3)
-check('the first explanation shows', p(H) == 'Pairs', p(H))
+check('the first explanation shows', until(p, H+"==='Pairs'", 20), p(H))
+time.sleep(1)
 shot('03-first-time')
 press(p, '#cards .btn')
+title(''); time.sleep(3)
 n = p('Game.g.on.filter(Boolean).length')
 for _ in range(6):
     m = p(MOVE)
     if m:
         tap(p, *m)
-        time.sleep(.5)
-time.sleep(1)
-check('real taps take tiles', p('Game.g.on.filter(Boolean).length') == n - 6, str([n, p('Game.g.on.filter(Boolean).length')]))
+        time.sleep(1.2)
+check('real taps take tiles', until(p, f'Game.g.on.filter(Boolean).length==={n - 6}'), str([n, p('Game.g.on.filter(Boolean).length')]))
 shot('04-level')
 time.sleep(2)
 a = p('Sound.peek()')
@@ -150,10 +170,10 @@ check('screen off and on', p('JSON.stringify([Game.g.on,Game.g.tray])') == b and
 
 # the phone's back button
 key('BACK'); time.sleep(1.2)
-check('back pauses', p(H) == 'Paused', p(H))
+check('back pauses', title('Paused'), p(H))
 shot('05-paused')
 key('BACK'); time.sleep(1.2)
-check('back again goes on playing', not p("document.querySelector('#cards').children.length"))
+check('back again goes on playing', title(''))
 
 # closed by the phone in the middle of a level
 key('HOME'); time.sleep(2)
@@ -180,30 +200,32 @@ check('and opens the same board', p('Game.g&&JSON.stringify([Game.g.on,Game.g.tr
 p('UI.home()'); time.sleep(1)
 for go, name in (('levels', 'Levels'), ('tiles', 'Tile Collection'), ('shop', 'Shop'), ('settings', 'Settings')):
     press(p, f'#nav [data-go={go}]')
-    check(name + ' opens', p(H).startswith(name) or name in p(H), p(H))
+    check(name + ' opens', title(name), p(H))
+    time.sleep(1.5)
     shot('06-' + go)
     if go in ('levels', 'tiles'):
         t = "document.querySelector('#cards [data-r]').textContent"
-        x = p(t); swipe(p, 300, 90, 330); y = p(t); swipe(p, 90, 300, 330)
-        check(name + ' swipes', x != y and p(t) == x, str([x, y, p(t)]))
-        tap(p, p('innerWidth') - 40, 330); time.sleep(1)
-        check(name + ' does not turn on a tap', go == 'levels' or p(t) == x)
-        if go == 'levels':
-            p('UI.home()'); continue
-    key('BACK') if go != 'tiles' else p('UI.home()')
-    time.sleep(1)
-press(p, '#nav [data-go=settings]') if not p(H) else None
+        x = p(t); swipe(p, 300, 90, 330); ok = until(p, f'{t}!=={json.dumps(x)}'); y = p(t); swipe(p, 90, 300, 330)
+        check(name + ' swipes', ok and until(p, f'{t}==={json.dumps(x)}'), str([x, y, p(t)]))
+        r = p("(()=>{const r=document.querySelector('#cards [data-r]').getBoundingClientRect();return r.top+r.height/2})()")
+        for x0 in (22, p('innerWidth') / 2, p('innerWidth') - 22):
+            tap(p, x0, r); time.sleep(.6)
+        check(name + ' does not turn on a tap', p(t) == x, p(t))
+    if go != 'settings':
+        key('BACK')
+        check('back closes ' + name, title(''), p(H))
 press(p, '#cards [data-s=hap]')
 check('vibration switches on', p('UI.D.set.hap') == 1)
 press(p, '#cards [data-i=hw]')
-x = p("document.querySelector('#cards .card').offsetHeight"); t = p(H); swipe(p, 300, 90, 330)
-check('How to Play swipes and keeps its height', p(H) != t and p("document.querySelector('#cards .card').offsetHeight") == x, str([t, p(H)]))
+title('Ways to Play'); time.sleep(2); hh = "document.querySelector('#cards .card').offsetHeight"
+x = p(hh); t = p(H); swipe(p, 300, 90, 330); ok = until(p, f'{H}!=={json.dumps(t)}'); time.sleep(1.5)
+check('How to Play swipes and keeps its height', ok and p(hh) == x, str([t, p(H), x, p(hh)]))
 shot('07-how-to-play')
 p('UI.home()'); time.sleep(1)
 
 # the phone's font size
 adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3'); time.sleep(3)
-check('the font size of the phone arrives', p("document.documentElement.style.getPropertyValue('--fs')") == '1.3', p("document.documentElement.style.getPropertyValue('--fs')"))
+check('the font size of the phone arrives', until(p, "document.documentElement.style.getPropertyValue('--fs')==='1.3'"), p("document.documentElement.style.getPropertyValue('--fs')"))
 p('UI.settings()'); time.sleep(1); shot('08-large-font'); p('UI.home()')
 adb('shell', 'settings', 'put', 'system', 'font_scale', '1.0'); time.sleep(2)
 # dark mode switching and turning the phone change nothing
@@ -214,11 +236,12 @@ adb('shell', 'settings', 'put', 'system', 'user_rotation', '0'); time.sleep(1)
 
 # profile: the keyboard leaves the name free, and the photo picker opens
 press(p, '#me')
+title('Your Profile'); time.sleep(1)
 press(p, '#pN')
 time.sleep(2)
 shot('09-keyboard')
 adb('shell', 'input', 'text', 'Test'); time.sleep(1)
-check('typing a name', p("document.querySelector('#pN').value") == 'Test')
+check('typing a name', until(p, "document.querySelector('#pN').value==='Test'"))
 key('BACK'); time.sleep(1)
 check('back only closes the keyboard', p(H) == 'Your Profile', p(H))
 press(p, '#cards [data-i=up]')
@@ -230,7 +253,7 @@ for _ in range(4):
     if PKG + '/.MainActivity' in front(): break
     key('BACK'); time.sleep(1.5)
 check('and comes back', PKG + '/.MainActivity' in front() and p(H) == 'Your Profile', front() + p(H))
-press(p, '#cards [data-i=ok]')
+press(p, '#cards [data-i=ok]'); title('')
 
 # one level of every kind, won from start to end
 p(SEEN)
