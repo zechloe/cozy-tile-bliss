@@ -76,7 +76,7 @@ function setup(){gl=cv.getContext('webgl2',{alpha:true,antialias:true,premultipl
  {buf.rv=gl.createVertexArray();gl.bindVertexArray(buf.rv);buf.ri=vb(aR.byteLength,gl.DYNAMIC_DRAW);at(0,2,6,0,0);at(1,4,6,2,0)}
  gl.bindVertexArray(null);if(img)upload();return true}
 function upload(){if(tex)gl.deleteTexture(tex);tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);ready=true;doubt();onReady&&onReady()}
-// The pictures live in eleven sheets. Each board gets one small texture with only the pictures it needs
+// The pictures live in fourteen sheets. Each board gets one small texture with only the pictures it needs
 const SH=[],US=[],sheet=k=>{const i=US.indexOf(k);if(i>=0)US.splice(i,1);US.push(k);while(US.length>7)SH[US.shift()]=null;return SH[k]||(SH[k]=new Promise((ok,no)=>{const i=new Image();i.onload=()=>i.decode().catch(()=>{}).then(()=>ok(i));i.onerror=()=>{SH[k]=null;no(Error('sheet '+k))};i.src=`img/tiles-${k}.webp`}))};
 // Some phones hand over a drawing surface at the start on which nothing ever shows, without any error. So after the start, a new size, new pictures or a break,
 // one pixel in the middle of a tile is looked at. If it is empty, the surface is made anew, at most eight times in a row
@@ -87,8 +87,9 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)doubt()});
 let sheenAt=-9,skin='plum',skinOn=false;
 // more holds the special faces of a level, [name, how to paint it]; skin is the look of the back, painted by skins.js
 async function use(list,more=[]){const X=skin?[['skin:'+skin,()=>Skins.face(skin)],...more]:more,L=['back',...new Set(list)].map(d=>ART.indexOf(d)).filter(i=>i>=0);if(ready&&L.every(i=>slot.has(i))&&X.every(([k])=>slot.has(k))&&skinOn===(skin||false))return;const key=want=L.join()+'|'+X.map(x=>x[0]).join();ready=false;
- for(let tries=0;tries<4;tries++)try{const S={};for(const k of new Set(L.map(i=>i/100|0)))S[k]=await sheet(k);if(want!==key)return;
-  const c=document.createElement('canvas'),g=c.getContext('2d');c.width=COLS*CW;c.height=COLS*CH;g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);const m=new Map();L.forEach((i,n)=>{const j=i%100;m.set(i,n);const k=big(ART[i]),q=CW/k;g.drawImage(S[i/100|0],j%10*256+(256-q)/2,(j/10|0)*256,q,256,n%COLS*CW,(n/COLS|0)*CH+(CH-256*k)/2,CW,256*k)});let n=L.length;for(const[k,f]of X){const c2=await f();if(want!==key)return;const q=k.startsWith('skin:')?0:n++;m.set(k,q);g.drawImage(c2,256*.035,320*.0405,256*.93,320*.919,q%COLS*CW,(q/COLS|0)*CH,CW,CH)}skinOn=skin||false;slot=m;img=c;if(gl&&!lost)upload();return}catch(e){await new Promise(r=>setTimeout(r,400))}}
+ for(let tries=0;tries<4;tries++)try{
+  const c=document.createElement('canvas'),g=c.getContext('2d');c.width=COLS*CW;c.height=COLS*CH;g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);const m=new Map();// one sheet after the other, so that no more than seven are ever kept
+  for(const s of new Set(L.map(i=>i/100|0))){const im=await sheet(s);if(want!==key)return;L.forEach((i,n)=>{if((i/100|0)!==s)return;const j=i%100;m.set(i,n);const k=big(ART[i]),q=CW/k;g.drawImage(im,j%10*256+(256-q)/2,(j/10|0)*256,q,256,n%COLS*CW,(n/COLS|0)*CH+(CH-256*k)/2,CW,256*k)})}let n=L.length;for(const[k,f]of X){const c2=await f();if(want!==key)return;const q=k.startsWith('skin:')?0:n++;m.set(k,q);g.drawImage(c2,256*.035,320*.0405,256*.93,320*.919,q%COLS*CW,(q/COLS|0)*CH,CW,CH)}skinOn=skin||false;slot=m;img=c;if(gl&&!lost)upload();return}catch(e){await new Promise(r=>setTimeout(r,400))}}
 const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
 return{T,SX,SY,HH,hex,sheen(v){sheenAt=v},back(id){skin=id||'plum'},get ok(){return ready&&!lost},get healed(){return healed},
  use,

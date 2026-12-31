@@ -178,7 +178,7 @@ press(p, '#nav [data-go=pairs]')
 check('Pairs Mode opens', title('Pairs Mode'), p(H))
 time.sleep(2)
 press(p, '#cards .btn[data-i=pairs]')
-check('the first explanation shows', until(p, H+"==='Pairs'", 20), p(H))
+check('the first explanation shows', until(p, H+"==='Make a Match'", 20), p(H))
 time.sleep(1)
 shot('03-first-time')
 press(p, '#cards .btn')
@@ -303,11 +303,27 @@ for _ in range(4):
     if PKG + '/.MainActivity' in front(): break
     key('BACK'); time.sleep(1.5)
 check('and comes back', PKG + '/.MainActivity' in front() and p(H) == 'Your Profile', front() + p(H))
+# a photo is really picked, copied and shown
+adb('shell', 'mkdir', '-p', '/sdcard/Pictures'); adb('shell', 'screencap', '-p', '/sdcard/Pictures/test.png')
+adb('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary'); time.sleep(3)
+press(p, '#cards [data-i=up]'); time.sleep(5)
+W_, H_ = [int(x) for x in re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1]]
+for k in range(8):
+    if PKG + '/.MainActivity' in front(): break
+    shot(f'10-pick-{k}')
+    adb('shell', 'input', 'tap', str(int(W_ * (.5 if k % 2 == 0 else .1))), str(int(H_ * (.52 if k % 2 == 0 else .245)))); time.sleep(3)
+back = PKG + '/.MainActivity' in front()
+got = back and until(p, "!!UI.D.photo", 8)
+check('a picked photo is shown', got, front() + str(p('UI.D.photo&&UI.D.photo.length')))
+shot('10-profile')
+for _ in range(5):
+    if PKG + '/.MainActivity' in front(): break
+    key('BACK'); time.sleep(1.5)
 press(p, '#cards [data-i=ok]'); title('')
 
 # one level of every kind, won from start to end
 p(SEEN)
-LEVELS = [('threes', 2), ('pairs', 40), ('pairs', 70), ('pairs', 100), ('pairs', 150), ('pairs', 200), ('pairs', 250), ('pairs', 300), ('pairs', 360), ('threes', 180), ('pairsC', 5)]
+LEVELS = [('threes', 2), ('pairs', 40), ('pairs', 70), ('pairs', 100), ('pairs', 150), ('pairs', 200), ('pairs', 246), ('pairs', 250), ('pairs', 300), ('pairs', 360), ('threes', 180), ('pairsC', 5), ('threesC', 215)]
 if int(adb('shell', 'getprop', 'ro.build.version.sdk')) > 34:
     LEVELS = LEVELS[:2]  # the newest test phone freezes as a whole when it has to draw for too long. The older one plays them all
 for m, l in LEVELS:
