@@ -178,7 +178,7 @@ press(p, '#nav [data-go=pairs]')
 check('Pairs Mode opens', title('Pairs Mode'), p(H))
 time.sleep(2)
 press(p, '#cards .btn[data-i=pairs]')
-check('the first explanation shows', until(p, H+"==='Pairs'", 20), p(H))
+check('the first explanation shows', until(p, H+"==='Make a Match'", 20), p(H))
 time.sleep(1)
 shot('03-first-time')
 press(p, '#cards .btn')
@@ -311,11 +311,11 @@ W_, H_ = [int(x) for x in re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))
 for k in range(8):
     if PKG + '/.MainActivity' in front(): break
     shot(f'10-pick-{k}')
-    adb('shell', 'input', 'tap', str(W_ // 4), str(int(H_ * (.25 if k % 2 == 0 else .4)))); time.sleep(3)
+    adb('shell', 'input', 'tap', str(int(W_ * (.5 if k % 2 == 0 else .1))), str(int(H_ * (.52 if k % 2 == 0 else .245)))); time.sleep(3)
 back = PKG + '/.MainActivity' in front()
 got = back and until(p, "!!UI.D.photo", 8)
-if int(adb('shell', 'getprop', 'ro.build.version.sdk')) <= 34: check('a picked photo is shown', got, front() + str(p('UI.D.photo&&UI.D.photo.length')))
-else: print('photo on the newest phone:', got, front(), flush=True)
+check('a picked photo is shown', got, front() + str(p('UI.D.photo&&UI.D.photo.length')))
+shot('10-profile')
 for _ in range(5):
     if PKG + '/.MainActivity' in front(): break
     key('BACK'); time.sleep(1.5)
