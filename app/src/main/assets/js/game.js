@@ -70,16 +70,20 @@ function find(x,y){let b=-1,bo=-1;G.tiles.forEach((t,i)=>{if(!G.on[i]||!t.vis)re
 const ready4=()=>G&&!G.over&&!G.done&&clock()>=busy;
 // A tile that is not free stays in its own place: it dips a little and darkens for a moment, and never slides into its neighbours
 function nudge(b){const t=G.tiles[b],p=place(t),s={x:t.cx,y:t.cy,s:t.s,q:t.q||0,l:t.lift||0},up=s.l>.02||Math.abs(s.s-p.s)>p.s*.01;t.ep++;t.a=1;t.r=0;if(!up)Object.assign(t,p,{lift:0});
- anim(t,.30,0,k=>{const e=E.out(clamp(k*1.6)),d=Math.sin(k*Math.PI);t.cx=mix(s.x,p.cx,e);t.cy=mix(s.y,p.cy,e);t.lift=s.l*(1-e);t.s=mix(s.s,p.s,e)*(1-.045*d);t.q=Math.max(s.q*(1-e),.55*d)},()=>Object.assign(t,p,{q:0,lift:0}));Sound.play('dull');ui.buzz(8)}
+ anim(t,.30,0,k=>{const e=E.out(clamp(k*1.6)),d=Math.sin(k*Math.PI);t.cx=mix(s.x,p.cx,e);t.cy=mix(s.y,p.cy,e);t.lift=s.l*(1-e);t.s=mix(s.s,p.s,e)*(1-.045*d);t.q=Math.max(s.q*(1-e),.55*d)},()=>Object.assign(t,p,{q:0,lift:0}));Sound.play('dull');ui.buzz('no')}
 function tap(x,y){if(!ready4())return;const b=find(x,y);if(b<0)return;open1(b)?take(b):nudge(b)}
 // A quick touch takes the tile. Holding it lets the player slide it a little and look underneath
 const HOLD=.24;
 function press(id,x,y,at){if(held.has(id))release(id,true);if(!ready4())return;const b=find(x,y);if(b<0)return;for(const h of held.values())if(h.b===b)return;const t=G.tiles[b],can=open1(b),open=!t.up.some(u=>G.on[u])&&!R.shut(G.sp,b);const h={b,x,y,nx:x,ny:y,t:clock(),at,g:G,open,far:0,slide:false,up:15+held.size*.6};held.set(id,h);if(!open)return;
  const p=place(t);t.ep++;Object.assign(t,p,{a:1,r:0});if(!t.back||t.shown)t.f=0;
  // under the finger it only darkens a little; after a moment it lifts, and from then on it follows the finger
- anim(t,.08,0,k=>{t.q=.28*k},()=>anim(t,.13,HOLD-.08,k=>{if(held.get(id)!==h)return;h.slide=true;h.x=h.nx;h.y=h.ny;t.o=h.up;t.s=p.s*(1+.05*k);t.lift=.5*k;t.q=.28+.17*k}))}
-function drag(id,x,y){const h=held.get(id);if(!h||h.g!==G||!G.on[h.b])return;h.nx=x;h.ny=y;h.far=Math.max(h.far,Math.hypot(x-h.x,y-h.y));if(!h.open||!h.slide)return;const dx=x-h.x,dy=y-h.y,d=Math.hypot(dx,dy);if(d<5&&!h.moved)return;h.moved=true;const t=G.tiles[h.b],p=place(t),L=M.S*1.25,k=d?L*(1-Math.exp(-d/L))/d:0;t.ep++;t.o=h.up;t.s=p.s*1.05;t.cx=p.cx+dx*k;t.cy=p.cy+dy*k;t.q=.8;t.lift=.9;kick()}
-function release(id,cancel,at){const h=held.get(id);held.delete(id);if(!h||h.g!==G||!G.on[h.b])return;const t=G.tiles[h.b],took=at&&h.at?(at-h.at)/1000:clock()-h.t,quick=!cancel&&took<(h.far<M.S*.5&&!h.moved?.42:HOLD+.06);
+ anim(t,.08,0,k=>{t.q=.28*k},()=>anim(t,.13,HOLD-.08,k=>{if(held.get(id)!==h)return;h.slide=true;t.o=h.up;t.s=p.s*(1+.05*k);t.lift=.5*k;t.q=.28+.17*k}))}
+// The tile stays right under the finger, and only softens at the edge of how far it may go. That edge is where it always was (29 Dec 2026, 5:13 pm)
+const REACH=1.25,SLIP=9,reach=d=>{const L=M.S*REACH,a=L*.8,b=L-a;return d<=a?d:a+b*(1-Math.exp(-(d-a)/b))};
+function follow(h){const t=G.tiles[h.b],p=place(t),dx=h.nx-h.x,dy=h.ny-h.y,d=Math.hypot(dx,dy),k=d?reach(d)/d:0,e=h.k;t.o=h.up;t.cx=p.cx+dx*k*e;t.cy=p.cy+dy*k*e;t.s=p.s*mix(h.s0,1.05,e);t.lift=mix(h.l0,.9,e);t.q=mix(h.q0,.8,e)}
+// It starts at once when the finger moves, without waiting for the hold, and catches up within a few pictures
+function drag(id,x,y){const h=held.get(id);if(!h||h.g!==G||!G.on[h.b])return;h.nx=x;h.ny=y;const d=Math.hypot(x-h.x,y-h.y);h.far=Math.max(h.far,d);if(!h.open)return;if(!h.moved){if(d<(h.slide?5:SLIP))return;const t=G.tiles[h.b],p=place(t);h.moved=true;h.k=0;h.s0=t.s/p.s;h.l0=t.lift||0;h.q0=t.q||0;t.ep++;anim(t,.06,0,k=>{if(held.get(id)!==h)return;h.k=k;follow(h)})}follow(h);kick()}
+function release(id,cancel,at){const h=held.get(id);held.delete(id);if(!h||h.g!==G||!G.on[h.b])return;const t=G.tiles[h.b],took=at&&h.at?(at-h.at)/1000:clock()-h.t,quick=!cancel&&(h.moved?h.far<M.S*.75&&took<HOLD+.06:took<.42);
  if(quick&&ready4()){t.q=0;if(open1(h.b))return take(h.b);return nudge(h.b)}
  if(!h.open)return;const p=place(t),s={x:t.cx,y:t.cy,s:t.s,q:t.q||0,l:t.lift||0};t.ep++;anim(t,.22,0,k=>{const e=E.out(k);t.cx=mix(s.x,p.cx,e);t.cy=mix(s.y,p.cy,e);t.s=mix(s.s,p.s,e);t.q=s.q*(1-e);t.lift=s.l*(1-e)},()=>Object.assign(t,p,{q:0,lift:0}))}
 function take(i,auto){const t=G.tiles[i];for(const h of hints)G.tiles[h].hi=0;hints=[];
@@ -91,7 +95,7 @@ function take(i,auto){const t=G.tiles[i];for(const h of hints)G.tiles[h].hi=0;hi
  if(!G.on.some(Boolean)&&!G.tray.length||G.sp&&G.sp.won){G.done=true;G.over=false}else if(!auto&&!G.over)sure()}
 // tiles already in the tray make room, or close up
 function slide(skip){G.vt.forEach((v,k)=>{if(v.i===skip||v.fly||v.crash)return;const t=G.tiles[v.i],q=spot(k);t.o=q.o;if(Math.abs(t.cx-q.cx)<.5)return;const x=t.cx;t.ep++;t.cy=q.cy;t.s=q.s;t.a=1;anim(t,.16,0,e=>t.cx=mix(x,q.cx,E.out(e)))})}
-function fly(t,v,set,auto){const p={x:t.cx,y:t.cy,s:t.s};v.fly=true;t.o=17+G.hist.length%50*.02;t.dim=0;t.dimT=undefined;const k0=G.vt.indexOf(v);ui.lit(Math.min(k0,slots()-1));Sound.play('place'+Math.min(6,Math.max(0,k0)));ui.buzz(6);
+function fly(t,v,set,auto){const p={x:t.cx,y:t.cy,s:t.s};v.fly=true;t.o=17+G.hist.length%50*.02;t.dim=0;t.dimT=undefined;const k0=G.vt.indexOf(v);ui.lit(Math.min(k0,slots()-1));Sound.play('place'+Math.min(6,Math.max(0,k0)));ui.buzz('take');
  const bend=(p.x<vw/2?-1:1)*Math.min(70,Math.abs(p.y-M.ty)*.16+14),D=calm?.12:.34,pt=k=>{const j=Math.max(0,G.vt.indexOf(v)),q=spot(j),cx=mix(p.x,q.cx,.5)+bend,cy=mix(p.y,q.cy,.42),u=1-k;return[u*u*p.x+2*u*k*cx+k*k*q.cx,u*u*p.y+2*u*k*cy+k*k*q.cy,q]};
  anim(t,D,0,k=>{const e=E.sine(clamp(k*1.02)),[x,y,q]=pt(e);t.cx=x;t.cy=y;t.s=mix(p.s*(1+.10*Math.sin(Math.min(1,k*2.4)*Math.PI*.5)),q.s,E.in(k));t.lift=1-k*.8;
    if(!calm&&k>.06){const a=[],n=14,from=Math.max(0,e-.42);for(let i=0;i<=n;i++){const h=mix(from,e,i/n),[x0,y0]=pt(h),[x1,y1]=pt(Math.min(1,h+.01));let dx=x1-x0,dy=y1-y0,l=Math.hypot(dx,dy)||1;const w=t.s*mix(.16,.40,i/n),al=.55*(i/n)**1.6*(1-k*.35);const ox=t.s*.03,oy=t.s*.05;a.push(x0+ox-dy/l*w,y0+oy+dx/l*w,1,.95,.80,al,x0+ox+dy/l*w,y0+oy-dx/l*w,1,.95,.80,al)}rib.push(a)}},
@@ -101,7 +105,7 @@ function ready(set,auto){if(G.vt.some(v=>v.set===set&&v.fly))return;const V=G.vt
  const X=Ts.map(t=>t.cx);Ts.forEach((t,j)=>{t.ep++;t.o=12+j*.02;const x=X[j],dir=Math.sign(j-(Ts.length-1)/2),far=x+dir*M.sw*.36,near=mid+dir*M.sw*(Ts.length===3?.30:.20);if(calm){anim(t,.18,0,k=>t.a=1-k,j?null:()=>smash(set,mid,y,Ts));return}
   // pull apart, then slam together
   anim(t,.13,.05,k=>{t.cx=mix(x,far,E.out(k));t.r=dir*.05*k},()=>anim(t,.085,0,k=>{t.cx=mix(far,near,E.in(k));t.r=dir*mix(.05,-.10,k)},j?null:()=>smash(set,mid,y,Ts)))})}
-function smash(set,x,y,Ts){for(const t of Ts){t.vis=false;t.ep++;t.r=0}G.vt=G.vt.filter(v=>v.set!==set);slide(-1);const big=set.no%10===0&&!set.auto;burst(x,y,M.sw,Ts[0].d,big);Sound.play('crack',.95+Math.random()*.1);Sound.play('match'+(set.no-1)%5);ui.buzz(14);
+function smash(set,x,y,Ts){for(const t of Ts){t.vis=false;t.ep++;t.r=0}G.vt=G.vt.filter(v=>v.set!==set);slide(-1);const big=set.no%10===0&&!set.auto;burst(x,y,M.sw,Ts[0].d,big);Sound.play('crack',.95+Math.random()*.1);Sound.play('match'+(set.no-1)%5);ui.buzz('match');
  if(big){ui.praise(set.no,y);Sound.play('praise');}
  ui.hud(G);if(G.done&&(!G.vt.length||G.sp&&G.sp.won)&&!G.won){G.won=true;if(G.sp&&G.sp.won)[...G.tiles,...G.props].forEach((t,i)=>{if(t.vis){const s=t.s;anim(t,.5,.1+Math.random()*.25,k=>{t.a=1-k;t.s=s*(1-.3*k)},()=>{t.vis=false})}});wait(.75,()=>ui.win(G))}}
 function burst(x,y,w,d,big){const c=clock();if(calm){glow(x,y,w);return}const own=Board.hex(ARTC[d]||'#ffb0c8'),white=[1,.995,.985],n=big?74:46;

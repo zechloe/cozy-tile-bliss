@@ -36,12 +36,17 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /** Shows the game full screen and gives it storage, photos, vibration and the back button. The game itself is in assets. */
 public class MainActivity extends Activity {
     private static final String TAG = "TileGame", HOST = "app.tilegame", HOME = "https://" + HOST + "/index.html";
     private static final int PHOTO = 1;
+    private static final String GALLERY = "com.sec.android.gallery3d";
     private static final long AWAKE = 5 * 60 * 1000;
     private FrameLayout root;
     private WebView web;
@@ -128,10 +133,8 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> done, FileChooserParams p) {
                 gotPhoto(null);
                 photo = done;
-                Intent pick = Build.VERSION.SDK_INT >= 33 ? new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*") : null;
-                Intent file = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
                 try {
-                    startActivityForResult(pick != null && pick.resolveActivity(getPackageManager()) != null ? pick : file, PHOTO);
+                    startActivityForResult(gallery(), PHOTO);
                 } catch (ActivityNotFoundException e) {
                     gotPhoto(null);
                 }
@@ -172,6 +175,33 @@ public class MainActivity extends Activity {
                 + "document.documentElement.style.setProperty('--top',Phone.top()+'px');dispatchEvent(new Event('resize'))}", null);
     }
 
+    /** Samsung's Gallery itself. The phone's default photo app only if Gallery isn't there. */
+    private Intent gallery() {
+        Intent one = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).setType("image/*");
+        Intent g = new Intent(one).setPackage(GALLERY);
+        if (g.resolveActivity(getPackageManager()) != null) return g;
+        if (one.resolveActivity(getPackageManager()) != null) return one;
+        return new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+    }
+
+    /** Copies the photo straight away, while the phone still lets the game read it. */
+    private Uri copy(Uri u) {
+        File dir = PickProvider.folder(this);
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old) f.delete();
+        File f = new File(dir, System.currentTimeMillis() + ".img");
+        try (InputStream in = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(f)) {
+            if (in == null) throw new IOException("no picture came back");
+            byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            return PickProvider.uri(f);
+        } catch (Exception e) {
+            Log.w(TAG, "the photo could not be read: " + e.getClass().getSimpleName());
+            if (web != null) web.post(() -> web.evaluateJavascript("UI.toast('That Photo Could Not Open')", null));
+            return null;
+        }
+    }
+
     private void gotPhoto(Uri u) {
         ValueCallback<Uri[]> p = photo;
         photo = null;
@@ -181,7 +211,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PHOTO) gotPhoto(result == RESULT_OK && data != null ? data.getData() : null);
+        if (request != PHOTO) return;
+        Uri u = result == RESULT_OK && data != null ? data.getData() : null;
+        if (u == null) {
+            gotPhoto(null);
+            return;
+        }
+        new Thread(() -> {
+            Uri copy = copy(u);
+            runOnUiThread(() -> gotPhoto(copy));
+        }).start();
     }
 
     @SuppressWarnings("deprecation")
@@ -282,10 +321,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         @SuppressWarnings("deprecation")
-        public void buzz(int ms) {
+        public void buzz(String pattern) {
             Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (v == null || !v.hasVibrator()) return;
-            v.vibrate(VibrationEffect.createOneShot(Math.max(1, Math.min(ms, 60)), v.hasAmplitudeControl() ? 110 : VibrationEffect.DEFAULT_AMPLITUDE));
+            // "25,70,40": buzz, rest, buzz, in milliseconds
+            if (pattern == null || !pattern.matches("\\d{1,6}(,\\d{1,6}){0,20}")) return;
+            String[] p = pattern.split(",");
+            long[] t = new long[p.length + 1];
+            int[] a = new int[p.length + 1];
+            for (int i = 0; i < p.length; i++) {
+                t[i + 1] = Math.max(1, Math.min(Integer.parseInt(p[i]), 200));
+                a[i + 1] = i % 2 == 0 ? 110 : 0;
+            }
+            v.vibrate(v.hasAmplitudeControl() ? VibrationEffect.createWaveform(t, a, -1) : VibrationEffect.createWaveform(t, -1));
         }
     }
 }
